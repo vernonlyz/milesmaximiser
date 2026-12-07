@@ -73,6 +73,8 @@ export default function Reconcile() {
   // Per-card "how it's calculated & credited" explainer — tracked by block key.
   const [openHow, setOpenHow] = useState<Set<string>>(new Set())
   const toggleHow = (key: string) => setOpenHow(s => { const n = new Set(s); n.has(key) ? n.delete(key) : n.add(key); return n })
+  // "Base by statement cycle" tally panel (read-only; cards with a statement day).
+  const [stmtBaseOpen, setStmtBaseOpen] = useState(false)
   const [filterBank, setFilterBank] = useState<string>('all')
   const [filterCard, setFilterCard] = useState<string>('all')
   const [filterMonth, setFilterMonth] = useState<string>('all')
@@ -298,6 +300,36 @@ export default function Reconcile() {
       .sort((a, z) => z.cycleStart.localeCompare(a.cycleStart) || a.card.name.localeCompare(z.card.name))
   }, [txns, cardById, catById, progForCard, caps, rates, overrides, cards, boosts])
 
+  // Base points re-grouped by STATEMENT cycle (read-only tally), for cards with a
+  // statement day. Additive: it reuses the same per-transaction base split as the
+  // blocks above but groups by the statement window so each total matches a bill.
+  // Nothing here touches the blocks/bonus computation or any card without a stmt day.
+  type StmtCycle = { cs: string; ce: string; baseMi: number; count: number }
+  const baseByStatement = useMemo(() => {
+    const todayStr = isoDate(new Date())
+    const perCard = new Map<string, { card: CreditCard; prog: RewardProgram | null; cycles: Map<string, StmtCycle> }>()
+    for (const t of txns) {
+      const card = t.card_id ? cardById.get(t.card_id) : null
+      if (!card || card.card_type !== 'miles' || t.miles_earned == null) continue
+      const sDay = statementDays.get(card.id)
+      if (!sDay || sDay <= 1) continue
+      const d = new Date(t.transaction_date + 'T00:00:00')
+      const cs = isoDate(getPeriodStart('monthly', d, sDay))
+      if (cs > todayStr) continue
+      const ce = isoDate(getPeriodEnd('monthly', d, sDay))
+      let base = card.no_bonus_split ? t.miles_earned : splitBaseBonus(card.base_mpd, card.earn_increment, t.amount, t.miles_earned).base
+      if (!card.no_bonus_split && baseRoundsToNearest(card)) base = Math.round(t.amount) * card.base_mpd
+      const entry = perCard.get(card.id) ?? { card, prog: progForCard.get(card.id) ?? null, cycles: new Map<string, StmtCycle>() }
+      const cyc = entry.cycles.get(cs) ?? { cs, ce, baseMi: 0, count: 0 }
+      cyc.baseMi += base; cyc.count += 1
+      entry.cycles.set(cs, cyc)
+      perCard.set(card.id, entry)
+    }
+    return [...perCard.values()]
+      .map(e => ({ card: e.card, prog: e.prog, cycles: [...e.cycles.values()].sort((a, z) => z.cs.localeCompare(a.cs)) }))
+      .sort((a, z) => a.card.name.localeCompare(z.card.name))
+  }, [txns, cardById, progForCard, statementDays])
+
   const baseDone = new Set(txnRecon.filter(r => r.base_reconciled).map(r => r.transaction_id))
   function bonusReconFor(l: BonusLump) {
     return bonusRecon.find(r => r.card_id === l.card.id && r.kind === l.kind && r.cycle_month === l.cycleMonth && (r.category_id ?? null) === l.categoryId)
@@ -449,6 +481,45 @@ export default function Reconcile() {
                 className="text-xs text-gray-500 hover:text-gray-700 underline">Clear</button>
             )}
           </div>
+
+          {/* Base by statement cycle — read-only tally for cards with a statement day.
+              The blocks below group by calendar month; this regroups the SAME base
+              points by your statement window so each total matches a bill. */}
+          {baseByStatement.length > 0 && (
+            <div className="rounded-lg border border-gray-200 bg-gray-50">
+              <button onClick={() => setStmtBaseOpen(o => !o)} className="w-full flex items-center gap-2 px-3 py-2 text-left">
+                <Info size={14} className="text-indigo-500 shrink-0" />
+                <span className="text-sm font-medium text-gray-700">Base by statement cycle</span>
+                <span className="text-xs text-gray-500">tally against your bill</span>
+                <span className="ml-auto text-gray-400">{stmtBaseOpen ? '▾' : '▸'}</span>
+              </button>
+              {stmtBaseOpen && (
+                <div className="px-3 pb-3 space-y-3">
+                  {baseByStatement.map(({ card, prog, cycles }) => (
+                    <div key={card.id}>
+                      <p className="text-xs font-semibold text-gray-600 mb-1">{card.bank} {card.name}</p>
+                      <div className="divide-y divide-gray-100">
+                        {cycles.map(cy => {
+                          const stmtDate = isoDate(new Date(new Date(cy.ce + 'T00:00:00').getTime() + 86400000))
+                          const basePt = prog ? cy.baseMi / prog.miles_per_point : null
+                          return (
+                            <div key={cy.cs} className="flex items-center justify-between py-1.5 text-xs">
+                              <span className="text-gray-600">
+                                {fmtDay(cy.cs)} – {fmtDate(cy.ce)}
+                                <span className="text-gray-400"> · {fmtDate(stmtDate)} statement · {cy.count} txn{cy.count > 1 ? 's' : ''}</span>
+                              </span>
+                              <span className="tabular-nums text-gray-800 font-medium shrink-0 ml-2">{unitCol(basePt, cy.baseMi, prog?.unit_label ?? null)}</span>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                  <p className="text-[11px] text-gray-400">Base points post per transaction, so each statement's base total is the sum above. Bonus credits separately as a monthly lump (see each card's blocks below).</p>
+                </div>
+              )}
+            </div>
+          )}
 
           {visibleBlocks.length === 0 ? (
             <p className="text-sm text-gray-500 py-6 text-center">No credit events match these filters.</p>
