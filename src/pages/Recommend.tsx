@@ -20,6 +20,8 @@ export default function Recommend() {
   const [categoryId, setCategoryId] = useState('')
   const [amountStr, setAmountStr] = useState('')
   const [paymentChannel, setPaymentChannel] = useState<'contactless' | 'online' | null>(null)
+  // "Fresh month" — ignore current cap usage / spend so cards compare from a clean slate.
+  const [freshSlate, setFreshSlate] = useState(false)
 
   // Vendor / MCC state
   const [vendorName, setVendorName] = useState('')
@@ -42,8 +44,11 @@ export default function Recommend() {
 
   const recs = useMemo<CardRecommendation[]>(() => {
     if (!categoryId || amount <= 0) return []
-    return recommendCards(cards, rates, caps, categoryId, amount, transactions, new Date(), overrides, paymentChannel, statementDays, boosts, mccContext)
-  }, [cards, rates, caps, categoryId, amount, transactions, overrides, paymentChannel, statementDays, boosts, mccContext])
+    // Fresh-month mode passes no prior transactions, so every cap starts empty and
+    // threshold cards read as not-yet-unlocked (showing their potential).
+    const txns = freshSlate ? [] : transactions
+    return recommendCards(cards, rates, caps, categoryId, amount, txns, new Date(), overrides, paymentChannel, statementDays, boosts, mccContext)
+  }, [cards, rates, caps, categoryId, amount, transactions, overrides, paymentChannel, statementDays, boosts, mccContext, freshSlate])
 
   const cat = categories.find(c => c.id === categoryId)
   const mccDescription = mcc ? mccCatalogue.find(m => m.code === mcc)?.description : undefined
@@ -84,7 +89,7 @@ export default function Recommend() {
       <div>
         <h1 className="text-2xl font-bold text-gray-900">Card Recommender</h1>
         <p className="text-sm text-gray-500 mt-0.5">
-          Find the best card to maximise miles, accounting for your current cap usage.
+          Find the best card to maximise miles, {freshSlate ? 'from a clean slate (current usage ignored).' : 'accounting for your current cap usage.'}
         </p>
       </div>
 
@@ -181,6 +186,22 @@ export default function Recommend() {
             ))}
           </div>
         </div>
+
+        {/* Fresh-month / clean-slate toggle */}
+        <label className="flex items-start gap-2 cursor-pointer pt-1">
+          <input
+            type="checkbox"
+            checked={freshSlate}
+            onChange={e => setFreshSlate(e.target.checked)}
+            className="mt-0.5 accent-indigo-600"
+          />
+          <span className="text-sm text-gray-700">
+            Fresh month
+            <span className="block text-gray-500 font-normal text-xs">
+              Ignore your current cap usage &amp; spend — compare cards from a clean slate (threshold cards show their potential).
+            </span>
+          </span>
+        </label>
       </div>
 
       {/* Results */}
@@ -295,16 +316,21 @@ function RecCard({ rec, rank, amount, mccElig, categoryName }: { rec: CardRecomm
         </div>
 
         {/* MPD + miles */}
-        {rec.status === 'locked' ? (
+        {rec.status === 'locked' ? (() => {
+          const inc = rec.card.earn_increment || 1
+          const milesAmt = Math.floor(amount / inc) * inc
+          const potentialMiles = Math.round(milesAmt * rec.bonusMpd)
+          return (
           <div className="text-right shrink-0">
             <p className="text-xl font-bold text-indigo-400">
               {rec.bonusMpd.toFixed(2)}
               <span className="text-sm font-normal text-indigo-300 ml-1">mpd</span>
             </p>
-            <p className="text-xs text-gray-500">potential</p>
-            <p className="text-xs text-gray-500 mt-0.5">{rec.card.base_mpd.toFixed(2)} mpd now</p>
+            <p className="text-xs text-indigo-500 font-medium">+{potentialMiles.toLocaleString()} miles potential</p>
+            <p className="text-xs text-gray-500 mt-0.5">{rec.card.base_mpd.toFixed(2)} mpd now · +{Math.round(rec.milesEarned).toLocaleString()}</p>
           </div>
-        ) : (
+          )
+        })() : (
           <div className="text-right shrink-0">
             <p className="text-xl font-bold text-gray-900">
               {rec.bonusMpd.toFixed(2)}
