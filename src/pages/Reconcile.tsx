@@ -75,6 +75,9 @@ export default function Reconcile() {
   const toggleHow = (key: string) => setOpenHow(s => { const n = new Set(s); n.has(key) ? n.delete(key) : n.add(key); return n })
   // "Base by statement cycle" tally panel (read-only; cards with a statement day).
   const [stmtBaseOpen, setStmtBaseOpen] = useState(false)
+  // Per-statement drill-down (expand a cycle to its transactions), keyed card:cycleStart.
+  const [openStmt, setOpenStmt] = useState<Set<string>>(new Set())
+  const toggleStmt = (k: string) => setOpenStmt(s => { const n = new Set(s); n.has(k) ? n.delete(k) : n.add(k); return n })
   const [filterBank, setFilterBank] = useState<string>('all')
   const [filterCard, setFilterCard] = useState<string>('all')
   const [filterMonth, setFilterMonth] = useState<string>('all')
@@ -304,7 +307,8 @@ export default function Reconcile() {
   // statement day. Additive: it reuses the same per-transaction base split as the
   // blocks above but groups by the statement window so each total matches a bill.
   // Nothing here touches the blocks/bonus computation or any card without a stmt day.
-  type StmtCycle = { cs: string; ce: string; baseMi: number; count: number }
+  type StmtLine = { id: string; date: string; label: string; amount: number; baseMi: number }
+  type StmtCycle = { cs: string; ce: string; baseMi: number; count: number; lines: StmtLine[] }
   const baseByStatement = useMemo(() => {
     const todayStr = isoDate(new Date())
     const perCard = new Map<string, { card: CreditCard; prog: RewardProgram | null; cycles: Map<string, StmtCycle> }>()
@@ -320,15 +324,21 @@ export default function Reconcile() {
       let base = card.no_bonus_split ? t.miles_earned : splitBaseBonus(card.base_mpd, card.earn_increment, t.amount, t.miles_earned).base
       if (!card.no_bonus_split && baseRoundsToNearest(card)) base = Math.round(t.amount) * card.base_mpd
       const entry = perCard.get(card.id) ?? { card, prog: progForCard.get(card.id) ?? null, cycles: new Map<string, StmtCycle>() }
-      const cyc = entry.cycles.get(cs) ?? { cs, ce, baseMi: 0, count: 0 }
+      const cyc = entry.cycles.get(cs) ?? { cs, ce, baseMi: 0, count: 0, lines: [] }
       cyc.baseMi += base; cyc.count += 1
+      cyc.lines.push({ id: t.id, date: t.transaction_date, label: t.vendor_name || (t.category_id ? (catById.get(t.category_id)?.name ?? 'Transaction') : 'Transaction'), amount: t.amount, baseMi: base })
       entry.cycles.set(cs, cyc)
       perCard.set(card.id, entry)
     }
     return [...perCard.values()]
-      .map(e => ({ card: e.card, prog: e.prog, cycles: [...e.cycles.values()].sort((a, z) => z.cs.localeCompare(a.cs)) }))
+      .map(e => ({
+        card: e.card, prog: e.prog,
+        cycles: [...e.cycles.values()]
+          .map(c => ({ ...c, lines: c.lines.sort((a, z) => a.date.localeCompare(z.date)) }))
+          .sort((a, z) => z.cs.localeCompare(a.cs)),
+      }))
       .sort((a, z) => a.card.name.localeCompare(z.card.name))
-  }, [txns, cardById, progForCard, statementDays])
+  }, [txns, cardById, catById, progForCard, statementDays])
 
   const baseDone = new Set(txnRecon.filter(r => r.base_reconciled).map(r => r.transaction_id))
   function bonusReconFor(l: BonusLump) {
@@ -502,13 +512,32 @@ export default function Reconcile() {
                         {cycles.map(cy => {
                           const stmtDate = isoDate(new Date(new Date(cy.ce + 'T00:00:00').getTime() + 86400000))
                           const basePt = prog ? cy.baseMi / prog.miles_per_point : null
+                          const k = `${card.id}:${cy.cs}`
+                          const open = openStmt.has(k)
                           return (
-                            <div key={cy.cs} className="flex items-center justify-between py-1.5 text-xs">
-                              <span className="text-gray-600">
-                                {fmtDay(cy.cs)} – {fmtDate(cy.ce)}
-                                <span className="text-gray-400"> · {fmtDate(stmtDate)} statement · {cy.count} txn{cy.count > 1 ? 's' : ''}</span>
-                              </span>
-                              <span className="tabular-nums text-gray-800 font-medium shrink-0 ml-2">{unitCol(basePt, cy.baseMi, prog?.unit_label ?? null)}</span>
+                            <div key={cy.cs}>
+                              <button onClick={() => toggleStmt(k)} className="w-full flex items-center justify-between py-1.5 text-xs text-left">
+                                <span className="text-gray-600 flex items-center gap-1 min-w-0">
+                                  <span className="text-gray-400 shrink-0">{open ? '▾' : '▸'}</span>
+                                  <span className="truncate">{fmtDay(cy.cs)} – {fmtDate(cy.ce)}
+                                    <span className="text-gray-400"> · {fmtDate(stmtDate)} statement · {cy.count} txn{cy.count > 1 ? 's' : ''}</span>
+                                  </span>
+                                </span>
+                                <span className="tabular-nums text-gray-800 font-medium shrink-0 ml-2">{unitCol(basePt, cy.baseMi, prog?.unit_label ?? null)}</span>
+                              </button>
+                              {open && (
+                                <div className="ml-2 pl-3 border-l-2 border-gray-100 pb-1.5 space-y-1">
+                                  {cy.lines.map(ln => {
+                                    const lpt = prog ? ln.baseMi / prog.miles_per_point : null
+                                    return (
+                                      <div key={ln.id} className="flex items-center justify-between text-[11px] text-gray-500">
+                                        <span className="truncate">{fmtDay(ln.date)} · {ln.label} · S${ln.amount.toFixed(2)}</span>
+                                        <span className="tabular-nums shrink-0 ml-2">{unitCol(lpt, ln.baseMi, prog?.unit_label ?? null)}</span>
+                                      </div>
+                                    )
+                                  })}
+                                </div>
+                              )}
                             </div>
                           )
                         })}
