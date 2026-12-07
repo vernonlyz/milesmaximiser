@@ -652,7 +652,11 @@ export function recommendCards(
   resolved = applyRateBoosts(cards, resolved, boosts, transactionDate)
   resolvedCaps = applyCapBoosts(cards, resolvedCaps, boosts, transactionDate)
 
-  const periodSpending = buildPeriodSpending(transactions, resolvedCaps, transactionDate, statementDays, new Map(cards.map(c => [c.id, c.base_mpd])))
+  // A statement day only sizes the cap window for statement-cycle cards; for calendar
+  // cards it's metadata (used by Reconcile's base-by-statement view) and must not shift
+  // the cap window. Filter it here so a calendar card's cap stays calendar.
+  const capStmtDays = new Map([...statementDays].filter(([id]) => cards.find(c => c.id === id)?.cap_cycle === 'statement'))
+  const periodSpending = buildPeriodSpending(transactions, resolvedCaps, transactionDate, capStmtDays, new Map(cards.map(c => [c.id, c.base_mpd])))
 
   return cards
     .filter(c => c.active)
@@ -786,7 +790,9 @@ export function calcMiles(
   resolved = applyRateBoosts([card], resolved, boosts, transactionDate)
   resolvedCaps = applyCapBoosts([card], resolvedCaps, boosts, transactionDate)
 
-  const periodSpending = buildPeriodSpending(transactions, resolvedCaps, transactionDate, statementDays, new Map([[card.id, card.base_mpd]]))
+  // Statement day sizes the cap window only for statement-cycle cards (see recommendCards).
+  const capStmtDays = card.cap_cycle === 'statement' ? statementDays : new Map<string, number>()
+  const periodSpending = buildPeriodSpending(transactions, resolvedCaps, transactionDate, capStmtDays, new Map([[card.id, card.base_mpd]]))
   const { eff } = bestChannelEff(card, resolved, resolvedCaps, categoryId, amount, periodSpending, paymentChannel, mcc, overrides, transactionDate)
   return { miles: eff.milesEarned, effectiveMpd: eff.effectiveMpd }
 }

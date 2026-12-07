@@ -678,13 +678,15 @@ export default function Cards() {
                         </ul>
                       )}
 
-                      {/* Statement date — only for wallet cards on statement cycle */}
-                      {inWallet && card.cap_cycle === 'statement' && (
+                      {/* Statement day — sizes the cap window for statement-cycle cards;
+                          for calendar-cycle cards it's used only to tally base points per
+                          statement on the Reconcile page (it does NOT change the cap window). */}
+                      {inWallet && (
                         <div className="mt-3 pt-3 border-t border-gray-100">
                           {editingStatementDay === card.id ? (
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-2 flex-wrap">
                               <CalendarDays size={13} className="text-gray-500 shrink-0" />
-                              <span className="text-xs text-gray-500">Cycle starts day</span>
+                              <span className="text-xs text-gray-500">{card.cap_cycle === 'statement' ? 'Cycle starts day' : 'Statement day'}</span>
                               <input
                                 type="number"
                                 min={1}
@@ -710,12 +712,16 @@ export default function Cards() {
                               </button>
                             </div>
                           ) : (
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-2 flex-wrap">
                               <CalendarDays size={13} className="text-gray-500 shrink-0" />
                               <span className="text-xs text-gray-500">
-                                {statementDays.has(card.id)
-                                  ? `Cycle starts day ${statementDays.get(card.id)} of each month`
-                                  : 'Cycle start not set — using calendar month'}
+                                {card.cap_cycle === 'statement'
+                                  ? (statementDays.has(card.id)
+                                      ? `Cycle starts day ${statementDays.get(card.id)} of each month`
+                                      : 'Cycle start not set — using calendar month')
+                                  : (statementDays.has(card.id)
+                                      ? `Statement day ${statementDays.get(card.id)} — tallies base points per statement in Reconcile`
+                                      : 'Statement day not set — set it to tally base points per statement in Reconcile')}
                               </span>
                               <button
                                 onClick={() => openStatementDayEdit(card.id)}

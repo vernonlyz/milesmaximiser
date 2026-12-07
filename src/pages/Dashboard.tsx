@@ -105,9 +105,15 @@ export default function Dashboard() {
   // MCC-aware cap usage: pass base rates so a bonus cap counts spend that actually
   // earned bonus (MCC-eligible), matching the engine and the log form.
   const baseMpdByCard = useMemo(() => new Map(allCards.map(c => [c.id, c.base_mpd])), [allCards])
+  // A statement day sizes the cap window only for statement-cycle cards; for calendar
+  // cards it's reconciliation-only metadata and must not shift their cap window.
+  const capStatementDays = useMemo(
+    () => new Map([...statementDays].filter(([id]) => allCards.find(c => c.id === id)?.cap_cycle === 'statement')),
+    [statementDays, allCards]
+  )
   const periodSpending = useMemo(
-    () => buildPeriodSpending(transactions, effectiveCaps, now, statementDays, baseMpdByCard),
-    [transactions, effectiveCaps, statementDays, baseMpdByCard]
+    () => buildPeriodSpending(transactions, effectiveCaps, now, capStatementDays, baseMpdByCard),
+    [transactions, effectiveCaps, capStatementDays, baseMpdByCard]
   )
 
   // Min spend milestones — wallet cards that have a threshold requirement
@@ -132,7 +138,7 @@ export default function Dashboard() {
 
       const totalSpent = periodSpending.get(`${cap.card_id}:total:${cap.cap_period}`) ?? 0
 
-      const statementDay = statementDays.get(cap.card_id)
+      const statementDay = capStatementDays.get(cap.card_id)
       const periodEnd = getPeriodEnd(cap.cap_period, now, statementDay)
       const daysLeft = Math.max(1, Math.ceil((periodEnd.getTime() - now.getTime()) / 86400000))
 
